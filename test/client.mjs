@@ -36,11 +36,14 @@ export async function startServer(env = {}, { timeout = 15000 } = {}) {
     const p = pending.get(m.id);
     if (p) { pending.delete(m.id); p(m); }
   });
+  // The timer stays referenced until the answer arrives: unref'd, a child that
+  // died without answering left nothing to keep the event loop (and so the
+  // timeout) alive, and the test was cancelled instead of failing.
   const rpc = (method, params) => new Promise((resolve, reject) => {
     const i = id++;
-    pending.set(i, resolve);
+    const timer = setTimeout(() => { pending.delete(i); reject(new Error(`${method} timed out after ${timeout}ms`)); }, timeout);
+    pending.set(i, m => { clearTimeout(timer); resolve(m); });
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: i, method, params }) + '\n');
-    setTimeout(() => reject(new Error(`${method} timed out after ${timeout}ms`)), timeout).unref();
   });
   const exited = new Promise(resolve => { child.on('exit', code => resolve(code)); });
   let init;
