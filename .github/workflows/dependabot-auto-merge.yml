@@ -72,8 +72,11 @@ jobs:
       # that commit would then ride into main on Dependabot's ticket. So check
       # the authorship of every commit and bail out if one is not Dependabot's.
       # The author login comes from the commit's email, which anyone with push
-      # access could set to Dependabot's — so require a valid signature too.
-      # Dependabot signs all of its commits.
+      # access could set to Dependabot's. A signature alone does not fix that:
+      # their own key verifies their own commit. So require a valid signature
+      # AND a committer that is GitHub's web-flow or Dependabot itself, which
+      # a person cannot sign as. The job's `if` already requires the pull
+      # request itself to be opened by dependabot[bot].
       - name: who wrote the commits on this branch
         id: commits
         env:
@@ -92,13 +95,19 @@ jobs:
           # another.
           head_sha="$(jq -r '.[-1].sha // ""' <<<"$commits")"
           authors="$(jq -r '[.[] | .author.login // "unknown"] | unique | join(",")' <<<"$commits")"
-          signed="$(jq -r '[.[] | .commit.verification.verified] | all' <<<"$commits")"
-          if [ "$head_sha" = "$SHA" ] && [ "$authors" = 'dependabot[bot]' ] && [ "$signed" = 'true' ]; then
+          signed="$(jq -r '[.[] | (.commit.verification.verified == true and .commit.verification.reason == "valid")] | all' <<<"$commits")"
+          # The committer, not the author, is what GitHub binds a signature to.
+          # A person with push access can write dependabot[bot] into the author
+          # field and sign with their own key: that commit is "verified" and
+          # its author reads as Dependabot. It cannot be signed as web-flow,
+          # GitHub's key, which is what signs Dependabot's commits.
+          committers_ok="$(jq -r '[.[] | .committer.login // "unknown"] | all(. == "web-flow" or . == "dependabot[bot]")' <<<"$commits")"
+          if [ "$head_sha" = "$SHA" ] && [ "$authors" = 'dependabot[bot]' ] && [ "$signed" = 'true' ] && [ "$committers_ok" = 'true' ]; then
             echo "clean=true" >> "$GITHUB_OUTPUT"
           else
             echo "clean=false" >> "$GITHUB_OUTPUT"
             echo "::notice::Not auto-merging: head=$head_sha (expected $SHA),"
-            echo "::notice::authors=$authors, all signed=$signed. Merge it by hand."
+            echo "::notice::authors=$authors, all valid-signed=$signed, committers ok=$committers_ok. Merge it by hand."
           fi
 
       - name: wait until every other check is green
@@ -250,8 +259,9 @@ jobs:
         run: |
           set -euo pipefail
           prs="$(gh pr list --repo "$REPO" --author 'app/dependabot' \
-            --state open --limit 100 --json number,headRefOid,labels |
-            jq -r '.[] | select(any(.labels[]; .name == "no-automerge") | not)
+            --state open --limit 100 --json number,headRefOid,labels,author |
+            jq -r '.[] | select(.author.login == "app/dependabot" or .author.login == "dependabot[bot]")
+                       | select(any(.labels[]; .name == "no-automerge") | not)
                        | "\(.number) \(.headRefOid)"')"
           if [ -z "$prs" ]; then
             echo "Nothing open without a hold."
@@ -264,10 +274,12 @@ jobs:
             commits="$(gh api "repos/$REPO/pulls/$pr/commits?per_page=100" </dev/null || echo '[]')"
             head_sha="$(jq -r '.[-1].sha // ""' <<<"$commits")"
             authors="$(jq -r '[.[] | .author.login // "unknown"] | unique | join(",")' <<<"$commits")"
-            signed="$(jq -r '[.[] | .commit.verification.verified] | all' <<<"$commits")"
-            if [ "$head_sha" != "$sha" ] || [ "$authors" != 'dependabot[bot]' ] || [ "$signed" != 'true' ]; then
+            signed="$(jq -r '[.[] | (.commit.verification.verified == true and .commit.verification.reason == "valid")] | all' <<<"$commits")"
+            # See the auto-merge job: the signature is bound to the committer.
+            committers_ok="$(jq -r '[.[] | .committer.login // "unknown"] | all(. == "web-flow" or . == "dependabot[bot]")' <<<"$commits")"
+            if [ "$head_sha" != "$sha" ] || [ "$authors" != 'dependabot[bot]' ] || [ "$signed" != 'true' ] || [ "$committers_ok" != 'true' ]; then
               echo "::notice::PR #$pr: head=$head_sha (listed $sha),"
-              echo "::notice::authors=$authors, all signed=$signed — left for review."
+              echo "::notice::authors=$authors, all valid-signed=$signed, committers ok=$committers_ok — left for review."
               continue
             fi
             # UNKNOWN is what GitHub says while it is still working out the
