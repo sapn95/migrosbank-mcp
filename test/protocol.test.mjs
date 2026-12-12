@@ -1,7 +1,11 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { startServer } from './client.mjs';
+
+const ENTRY = fileURLToPath(new URL('../index.js', import.meta.url));
 
 const PKG = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 
@@ -63,7 +67,9 @@ describe('protocol', () => {
     } finally { srv.stop(); }
   });
 
-  test('a bad port refuses to start', async () => {
-    await assert.rejects(() => startServer({ MIGROSBANK_CDP_PORT: 'abc' }, { timeout: 3000 }));
+  test('a bad port refuses to start', () => {
+    const r = spawnSync(process.execPath, [ENTRY], { env: { ...process.env, MIGROSBANK_CDP_PORT: 'abc' }, input: '', encoding: 'utf8', timeout: 10000 });
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /MIGROSBANK_CDP_PORT/);
   });
 });
