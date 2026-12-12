@@ -86,7 +86,11 @@ try {
     let r = null, failed = null;
     try { r = await send("tools/call", { name: n, arguments: {} }); } catch (e) { failed = e.message; }
     const said = JSON.stringify(r?.result ?? r?.error ?? null);
-    check(!failed && r !== null && !/unknown tool/i.test(said), `${n}: reaches a dispatcher branch${failed ? ` (${failed})` : ''}`);
+    // A top-level JSON-RPC error ("Method not found" when no tools/call handler
+    // is registered) is not a tool answer. A tool-level error for the empty
+    // arguments is expected and fine.
+    check(!failed && r !== null && !r.error && Array.isArray(r.result?.content) && !/unknown tool/i.test(said),
+      `${n}: answers tools/call with a tool result${failed ? ` (${failed})` : r?.error ? ` (JSON-RPC error ${r.error.code})` : ''}`);
   }
 
   // Every tool name in the source must be advertised, and the other way round.

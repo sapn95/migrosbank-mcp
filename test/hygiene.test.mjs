@@ -5,7 +5,7 @@
 // real script against it.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync, mkdirSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -226,6 +226,37 @@ describe('the hygiene scan', () => {
     const { code, out } = scan(dir);
     assert.equal(code, 1, `it was skipped in silence:\n${out}`);
     assert.match(out, /ghost\.txt: tracked, but no copy of it could be read/);
+  });
+
+  test('a staged blob that cannot be read fails even when the working copy is clean', () => {
+    const dir = repo({ 'readme.md': 'nothing of interest here\n' });
+    const git = gitIn(dir);
+    const sha = git('hash-object', 'readme.md').stdout.trim();
+    unlinkSync(join(dir, '.git', 'objects', sha.slice(0, 2), sha.slice(2)));
+    const { code, out } = scan(dir);
+    assert.equal(code, 1, `only the working copy was scanned and the gate passed:\n${out}`);
+    assert.match(out, /readme\.md: the staged copy could not be read/);
+  });
+
+  test('a working copy that exists but cannot be read fails; a deleted one does not', () => {
+    const dir = repo({ 'a.txt': 'one\n', 'b.txt': 'two\n' });
+    rmSync(join(dir, 'a.txt'));
+    rmSync(join(dir, 'b.txt'));
+    mkdirSync(join(dir, 'b.txt'));
+    const { code, out } = scan(dir);
+    assert.equal(code, 1, out);
+    assert.match(out, /b\.txt: the working copy exists but could not be read/);
+    assert.doesNotMatch(out, /a\.txt/);
+  });
+
+  test('a denylisted name in a tracked file path is caught, and the path is not printed', () => {
+    const list = join(mkdtempSync(join(tmpdir(), 'mcp-denylist-')), 'denylist.txt');
+    writeFileSync(list, 'Schnürkli\n');
+    const dir = repo({ 'Rechnung-Schnürkli.txt': 'clean content\n' });
+    const { code, out } = scan(dir, list);
+    assert.equal(code, 1, `the file name was never checked:\n${out}`);
+    assert.match(out, /tracked file path contains a denylisted term \(9 chars\)/);
+    assert.ok(!out.includes('Rechnung'), `the path was echoed into the report:\n${out}`);
   });
 
   test('scans the working tree during an unfinished merge, and quietly', () => {

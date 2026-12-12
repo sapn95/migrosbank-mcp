@@ -140,16 +140,24 @@ for (const e of files) {
   // catch was written to keep quiet about.
   const versions = new Map();
   const note = (body, where) => versions.set(body, versions.has(body) ? `${versions.get(body)}, ${where}` : where);
+  // A copy that exists but cannot be read is not a copy that is absent: the
+  // unread bytes are still eligible for commit or for the tarball. Only a
+  // working copy that is simply gone (deleted from disk) is allowed to be
+  // missing, and only if the index copy was read.
+  let indexUnreadable = false;
+  let workingUnreadable = false;
   if (e.sha) {
-    try { note(execFileSync('git', ['cat-file', 'blob', e.sha], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] }), 'index'); } catch { /* object gone */ }
+    try { note(execFileSync('git', ['cat-file', 'blob', e.sha], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] }), 'index'); } catch { indexUnreadable = true; }
   }
-  try { note(readFileSync(e.path, 'utf8'), 'working tree'); } catch { /* deleted from disk */ }
+  try { note(readFileSync(e.path, 'utf8'), 'working tree'); } catch (err) { workingUnreadable = err?.code !== 'ENOENT'; }
   // Nothing gets skipped in silence again. A tracked path that yields no
   // readable copy at all is the shape every one of these misses has taken so
   // far, and each time the summary went on to count the file as clean.
   if (!versions.size) {
     console.log(`FAIL  ${e.name}: tracked, but no copy of it could be read — nothing was scanned`); bad++; continue;
   }
+  if (indexUnreadable) { console.log(`FAIL  ${e.name}: the staged copy could not be read — only the other copy was scanned`); bad++; }
+  if (workingUnreadable) { console.log(`FAIL  ${e.name}: the working copy exists but could not be read — only the staged copy was scanned`); bad++; }
   for (const [rawBody, where] of versions) {
     // npm copies a package's own deprecation text into the lockfile, and some of
     // those texts name a maintainer's address. That is the registry's text, not
@@ -192,6 +200,11 @@ for (const e of files) {
 // pattern matched `.env` exactly, so `.env.local` and `.env.production` — the
 // ones people actually fill in — went straight past it.
 for (const e of tracked) {
+  // The path itself can carry a denylisted name even when the content is
+  // clean. The path is never printed, only that it matched.
+  for (const term of denylist || []) {
+    if (nfc(e.name).includes(term)) { console.log(`FAIL  a tracked file path contains a denylisted term (${term.length} chars)`); bad++; }
+  }
   if (/(^|\/)(state\.json|\.env(\..+)?|.*token.*cache.*)$/.test(e.bytes) && !/\.env\.(example|sample|template)$/.test(e.bytes)) {
     console.log(`FAIL  ${e.name}: session/credential file is tracked`); bad++;
   }
