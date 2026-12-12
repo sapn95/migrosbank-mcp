@@ -94,6 +94,11 @@ jobs:
     name: secret scan
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      # gitleaks lists the pull request's commits, which a private repository
+      # only answers to a token that may read pull requests.
+      pull-requests: read
     steps:
       - uses: actions/checkout@v7
         with:
