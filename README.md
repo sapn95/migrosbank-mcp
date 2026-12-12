@@ -51,8 +51,22 @@ The CSRF token (cookie `CSRF-TOKEN`) is read in the page and sent as
 
    Any Chromium based browser works. Keep this port on `127.0.0.1`, because it
    gives full control of the browser to whoever can reach it.
+
+   Chrome 136 and later ignore `--remote-debugging-port` when the browser uses
+   its default profile folder. Give it a separate one, for example
+   `chrome --remote-debugging-port=9241 --user-data-dir="$HOME/.chrome-migrosbank"`,
+   and log in again in that instance. Vivaldi with a profile of its own, as the
+   author uses, does not have this restriction.
 2. Log in at <https://ebanking.migrosbank.ch/> in that browser and leave the tab open.
-3. Register the server, for example in Claude Code:
+   Login is manual.
+3. Install the dependencies. The server imports the MCP SDK before the first
+   handshake, so a fresh checkout does not start without this:
+
+   ```sh
+   cd ~/git/migrosbank-mcp && npm ci
+   ```
+
+4. Register the server, for example in Claude Code:
 
    ```sh
    claude mcp add migrosbank -s user -- node ~/git/migrosbank-mcp/index.js
@@ -71,7 +85,7 @@ Node 22 or newer is required (the global `WebSocket`).
 ## Tools
 
 Every write tool validates its input before anything is sent: IBAN format and
-check digits, amount greater than 0 with at most 2 decimals, dates as
+check digits, amount greater than 0 with at most 2 decimals and at most 1e12, dates as
 `YYYY-MM-DD`, QR and creditor references with check digits. The bank's answer
 is returned as it came.
 
@@ -93,6 +107,17 @@ without it: `migrosbank_payment_delete`, `migrosbank_standing_order_delete`,
 | Profile | `profile_settings`, `payment_preferences_update` |
 
 All names carry the prefix `migrosbank_`.
+
+**Timeouts on writes.** A write that gets no answer in time may still have
+been executed by the bank. The in-page request is aborted, and the tool returns
+`OUTCOME UNKNOWN`. It never retries. Look at `unreleased_list` before you
+create the payment again, otherwise you can end up with two.
+
+**Overlapping calls.** Booking searches (init and search) and payment
+preference updates (read, merge, write) run one at a time within the server
+process. The bank's `PUT` for payment preferences has no version check, so a
+change made elsewhere between the read and the write is overwritten. Two
+servers or a browser session at the same time are not covered.
 
 A standing order is a payment with a `schedule` (frequency, day, begin, end,
 weekend rule) instead of an `execution_date`. `standing_order_execution_plan`
