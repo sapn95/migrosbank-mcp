@@ -40,12 +40,14 @@ function* readFrames(state, chunk) {
 }
 
 // opts.tabs: list of { type, url } served by /json
+// state.stall: true makes Runtime.evaluate never answer.
 // opts.cookie: document.cookie inside the fake page
 // opts.respond(req) -> { status, body, headers } | undefined (default: 200 {})
 export async function startMockBrowser(opts = {}) {
   const calls = [];
   const state = {
     tabs: opts.tabs ?? [{ type: 'page', url: 'https://ebanking.migrosbank.ch/eb/overview' }],
+    origin: opts.origin ?? 'https://ebanking.migrosbank.ch',
     cookie: opts.cookie ?? 'JSESSIONID=hidden; CSRF-TOKEN=Example_csrf_token; other=1',
     respond: opts.respond ?? (() => ({ status: 200, body: {} })),
     evaluateError: null,
@@ -87,8 +89,10 @@ export async function startMockBrowser(opts = {}) {
 }
 
 async function evaluate(state, msg) {
+  if (state.stall) return new Promise(() => {});
   if (state.evaluateError) return { id: msg.id, result: { exceptionDetails: { text: 'boom', exception: { description: state.evaluateError } } } };
   const fakeDocument = { cookie: state.cookie };
+  const fakeLocation = { origin: state.origin };
   const fakeFetch = async (url, init = {}) => {
     const call = { url, method: init.method, headers: init.headers, credentials: init.credentials, body: init.body };
     if (typeof init.body === 'string') call.json = JSON.parse(init.body);
@@ -99,16 +103,27 @@ async function evaluate(state, msg) {
       }
     }
     state.calls.push(call);
-    const r = (await state.respond(call)) ?? { status: 200, body: {} };
+    // Like a real fetch, an aborted request rejects while the bank may still act on it.
+    const aborted = new Promise((_, rej) => {
+      const fire = () => rej(new DOMException('The operation was aborted', 'AbortError'));
+      if (init.signal?.aborted) fire(); else init.signal?.addEventListener('abort', fire, { once: true });
+    });
+    const r = (await Promise.race([Promise.resolve(state.respond(call)), aborted])) ?? { status: 200, body: {} };
     const body = r.raw !== undefined ? r.raw : (typeof r.body === 'string' ? r.body : JSON.stringify(r.body ?? {}));
-    return new Response(r.status === 204 ? null : body, {
+    const response = new Response(r.status === 204 ? null : body, {
       status: r.status ?? 200,
       headers: { 'content-type': 'application/json', ...(r.headers || {}) },
     });
+    // Response cannot be built as redirected; define what a followed redirect looks like.
+    if (r.redirectedTo) {
+      Object.defineProperty(response, 'redirected', { value: true });
+      Object.defineProperty(response, 'url', { value: r.redirectedTo });
+    }
+    return response;
   };
   try {
-    const fn = new Function('fetch', 'document', `return ${msg.params.expression}`);
-    const value = await fn(fakeFetch, fakeDocument);
+    const fn = new Function('fetch', 'document', 'location', `return ${msg.params.expression}`);
+    const value = await fn(fakeFetch, fakeDocument, fakeLocation);
     return { id: msg.id, result: { result: { type: 'object', value } } };
   } catch (e) {
     return { id: msg.id, result: { exceptionDetails: { text: 'Uncaught', exception: { description: String(e) } } } };

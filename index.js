@@ -49,7 +49,11 @@ const TIMEOUT_MS = (() => {
   return Number.isFinite(n) && n >= 100 ? n : 30000;
 })();
 const OUTPUT_DIR = envOr('MIGROSBANK_OUTPUT_DIR', join(tmpdir(), 'migrosbank-mcp'));
-const TAB_PREFIX = 'https://ebanking.migrosbank.ch/eb/';
+const BANK_ORIGIN = 'https://ebanking.migrosbank.ch';
+const TAB_PREFIX = `${BANK_ORIGIN}/eb/`;
+// How long the node side waits beyond the page's own abort, so that the page
+// can report "aborted" instead of the node side guessing.
+const ABORT_GRACE_MS = 2000;
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -87,13 +91,17 @@ function domesticIban(value, field) {
   return iban;
 }
 
+const MAX_AMOUNT = 1e12;
 function amountOf(value, field = 'amount') {
   const s = typeof value === 'number' ? String(value) : value;
   if (typeof s !== 'string' || !/^\d+(\.\d{1,2})?$/.test(s.trim())) {
     fail(`${field} must be a positive number with at most 2 decimals`);
   }
   const n = Number(s);
+  if (!Number.isFinite(n)) fail(`${field} is not a finite number`);
   if (!(n > 0)) fail(`${field} must be greater than 0`);
+  // Beyond this the cents cannot be sent exactly as a JSON number.
+  if (n > MAX_AMOUNT) fail(`${field} must not exceed ${MAX_AMOUNT}`);
   return n;
 }
 
@@ -139,6 +147,28 @@ function intOf(value, field, { min = 0, max = 100000 } = {}) {
   if (value === undefined) return undefined;
   if (!Number.isInteger(value) || value < min || value > max) fail(`${field} must be an integer from ${min} to ${max}`);
   return value;
+}
+
+// Checks arguments against a tool's inputSchema: required, type, enum, and
+// nested objects and arrays. The SDK validates the request envelope only, and
+// the builders coerce (a string "true" would silently become false).
+function checkSchema(value, schema, path) {
+  const type = Array.isArray(value) ? 'array' : value === null ? 'null' : typeof value;
+  const wanted = [].concat(schema.type ?? []);
+  if (wanted.length && !wanted.includes(type)) fail(`${path} must be of type ${wanted.join(' or ')}, got ${type}`);
+  if (type === 'number' && !Number.isFinite(value)) fail(`${path} must be a finite number`);
+  if (schema.enum && !schema.enum.includes(value)) fail(`${path} must be one of ${schema.enum.join(', ')}`);
+  if (type === 'array' && schema.items) value.forEach((v, i) => checkSchema(v, schema.items, `${path}[${i}]`));
+  if (type === 'object') checkProperties(value, schema, path);
+}
+
+function checkProperties(value, schema, path) {
+  for (const k of schema.required || []) {
+    if (value[k] === undefined) fail(`${path ? `${path}.` : ''}${k} is required`);
+  }
+  for (const [k, sub] of Object.entries(schema.properties || {})) {
+    if (value[k] !== undefined) checkSchema(value[k], sub, `${path ? `${path}.` : ''}${k}`);
+  }
 }
 
 function requireConfirm(args, what) {
@@ -270,7 +300,14 @@ async function cdpEvaluate(expression) {
       method: 'Runtime.evaluate',
       params: { expression, awaitPromise: true, returnByValue: true },
     }));
-    const m = await withTimeout(answer, TIMEOUT_MS, 'Browser request');
+    let m;
+    try {
+      m = await withTimeout(answer, TIMEOUT_MS + ABORT_GRACE_MS, 'Browser request');
+    } catch (e) {
+      // The expression was sent: whatever it did in the page may still happen.
+      e.afterSend = true;
+      throw e;
+    }
     if (m.error) fail(`DevTools error: ${m.error.message}`);
     if (m.result?.exceptionDetails) {
       fail(`Page error: ${m.result.exceptionDetails.exception?.description || m.result.exceptionDetails.text}`);
@@ -284,6 +321,9 @@ async function cdpEvaluate(expression) {
 // Runs inside the page. Kept as source text because it is shipped to the
 // browser; it must not reference anything from this module.
 const PAGE_FETCH = `async (a) => {
+  if (location.origin !== ${JSON.stringify(BANK_ORIGIN)}) {
+    return { pageError: 'the tab is no longer on ${BANK_ORIGIN}; nothing was sent' };
+  }
   const m = document.cookie.match(/(?:^|;\\s*)CSRF-TOKEN=([^;]*)/);
   const headers = { Accept: a.accept };
   if (a.method !== 'GET') {
@@ -304,13 +344,23 @@ const PAGE_FETCH = `async (a) => {
     headers['Content-Type'] = 'application/json';
     body = JSON.stringify(a.json);
   }
-  const r = await fetch(a.url, { method: a.method, headers, body, credentials: 'include' });
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), a.timeoutMs);
+  let r, buf;
+  try {
+    r = await fetch(a.url, { method: a.method, headers, body, credentials: 'include', signal: ctl.signal });
+    buf = new Uint8Array(await r.arrayBuffer());
+  } catch (e) {
+    if (ctl.signal.aborted) return { aborted: true };
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
   const ct = r.headers.get('content-type') || '';
-  const buf = new Uint8Array(await r.arrayBuffer());
   const out = {
     status: r.status, ok: r.ok, contentType: ct,
     contentDisposition: r.headers.get('content-disposition') || '',
-    redirected: !!r.redirected,
+    redirected: !!r.redirected, finalUrl: r.url || '',
   };
   if (!a.binary && (/json|text|xml/i.test(ct) || buf.length === 0)) {
     out.text = new TextDecoder().decode(buf);
@@ -338,6 +388,23 @@ function buildUrl(module, path, query) {
 
 const seg = (v, field) => encodeURIComponent(idOf(v, field));
 
+// A write that timed out may still have been executed by the bank. Never
+// retried here: the caller has to look at the bank first.
+const outcomeUnknown = (method, url, why) =>
+  `OUTCOME UNKNOWN: ${method} ${url} may or may not have been executed by the bank (${why}). `
+  + 'Check the unreleased and pending payments (migrosbank_unreleased_list) before retrying; a retry can create a duplicate. Nothing was retried.';
+
+// An expired session often answers 200 with the HTML login page, or redirects
+// to it. Neither is data.
+function looksLikeLogin(res, accept) {
+  if (res.redirected) {
+    let path = '';
+    try { path = new URL(res.finalUrl).pathname; } catch { /* no usable url */ }
+    if (!/^\/eb\/[a-z]+\/api\//.test(path)) return true;
+  }
+  return /html/i.test(res.contentType || '') && !/html/i.test(accept);
+}
+
 // One request to the bank. Returns the parsed body; a non-2xx answer is thrown
 // with the bank's own text so the caller sees what the bank said.
 async function bank(module, method, path, opts = {}) {
@@ -348,10 +415,25 @@ async function bank(module, method, path, opts = {}) {
     json: opts.json,
     multipart: opts.multipart,
     binary: opts.binary === true,
+    timeoutMs: TIMEOUT_MS,
   };
-  const res = await cdpEvaluate(`(${PAGE_FETCH})(${JSON.stringify(args)})`);
+  const isWrite = method !== 'GET';
+  let res;
+  try {
+    res = await cdpEvaluate(`(${PAGE_FETCH})(${JSON.stringify(args)})`);
+  } catch (e) {
+    if (isWrite && e.afterSend) fail(outcomeUnknown(method, args.url, e.message));
+    throw e;
+  }
   if (!res || typeof res !== 'object') fail('The browser returned no answer');
   if (res.pageError) fail(res.pageError);
+  if (res.aborted) {
+    if (isWrite) fail(outcomeUnknown(method, args.url, `no answer within ${TIMEOUT_MS} ms, request aborted`));
+    fail(`Bank request timed out after ${TIMEOUT_MS} ms`);
+  }
+  if (looksLikeLogin(res, args.accept)) {
+    fail('The bank answered with a login page instead of data. The session is probably expired: log in again in the browser.');
+  }
   if (res.status === 401 || (res.status === 403 && !res.text)) {
     fail(`The bank refused the request (HTTP ${res.status}). The session is probably expired: log in again in the browser.`);
   }
@@ -375,6 +457,18 @@ async function withDate(args, kind, build) {
   const date = next?.[key];
   if (typeof date !== 'string') fail(`The bank gave no ${key}; pass execution_date`);
   return { ...args, execution_date: date.slice(0, 10) };
+}
+
+// Per-process mutex: calls with the same key run one after the other. The bank
+// offers no version check, so this only protects against this server's own
+// concurrent calls.
+const locks = new Map();
+function serialized(key, fn) {
+  const run = (locks.get(key) || Promise.resolve()).then(() => fn());
+  const tail = run.catch(() => {});
+  locks.set(key, tail);
+  tail.then(() => { if (locks.get(key) === tail) locks.delete(key); });
+  return run;
 }
 
 const write = async (...a) => ({ status: 'sent', response: await bank(...a) });
@@ -557,7 +651,7 @@ const SCHEDULE = obj('Standing order definition. Replaces execution_date.', {
 }, { required: ['frequency', 'begin_date', 'weekend_and_holiday_mode'] });
 
 const PAYMENT_COMMON = {
-  amount: num('Amount, greater than 0, at most 2 decimals'),
+  amount: { type: ['number', 'string'], description: 'Amount, greater than 0, at most 2 decimals, at most 1e12. A decimal string is exact; a number works too' },
   currency: str('ISO currency, default CHF'),
   debit_account_id: accountId,
   execution_date: str('Execution date YYYY-MM-DD. Omit for the next possible date, or give schedule for a standing order'),
@@ -697,9 +791,12 @@ tool('migrosbank_bookings_search',
       dateBeginRange: optDate(a.date_from, 'date_from'), dateEndRange: optDate(a.date_to, 'date_to'),
       bookingType: a.booking_type === undefined ? undefined : enumOf(a.booking_type, ['CREDIT', 'DEBIT'], 'booking_type'),
     };
-    // The web app initialises the search for the account first.
-    await bank('ebaccount', 'POST', '/accounts/search-init', { json: { accountId: body.accountId } });
-    return bank('ebaccount', 'POST', '/accounts/search', { json: body });
+    // The web app initialises the search for the account first. Init and
+    // search belong together, so overlapping searches run one at a time.
+    return serialized('booking-search', async () => {
+      await bank('ebaccount', 'POST', '/accounts/search-init', { json: { accountId: body.accountId } });
+      return bank('ebaccount', 'POST', '/accounts/search', { json: body });
+    });
   });
 
 tool('migrosbank_bookings_csv',
@@ -953,7 +1050,17 @@ tool('migrosbank_payments_release',
     if (!payments.length && !standing.length) fail('nothing to release: give payments and/or standing_orders');
     const out = {};
     if (payments.length) out.payments = await write('ebpayment', 'POST', '/unreleased-payments/actions/release', { json: payments });
-    if (standing.length) out.standingOrders = await write('ebpayment', 'POST', '/unreleased-standingorders/actions/release', { json: standing });
+    if (standing.length) {
+      try {
+        out.standingOrders = await write('ebpayment', 'POST', '/unreleased-standingorders/actions/release', { json: standing });
+      } catch (e) {
+        // The payments are already released. Throwing here would hide that and
+        // invite a retry that sends them again.
+        if (!out.payments) throw e;
+        out.standingOrders = { status: 'failed', error: e.message };
+        out.partial = 'The payments were released, the standing orders were NOT. Release only the standing orders again, after checking migrosbank_unreleased_list.';
+      }
+    }
     return out;
   });
 
@@ -1138,9 +1245,13 @@ tool('migrosbank_payment_preferences_update',
     if (typeof a.preferences !== 'object' || a.preferences === null || Array.isArray(a.preferences) || !Object.keys(a.preferences).length) {
       fail('preferences must be a non-empty object');
     }
-    const current = await bank('ebcustomerprofile', 'GET', '/settings/payment-preferences');
-    if (typeof current !== 'object' || current === null) fail('The bank returned no current payment preferences to merge into');
-    return write('ebcustomerprofile', 'PUT', '/settings/payment-preferences', { json: { ...current, ...a.preferences } });
+    // Read, merge and write as one unit: two overlapping updates would
+    // otherwise each write back the old value of the other's field.
+    return serialized('payment-preferences', async () => {
+      const current = await bank('ebcustomerprofile', 'GET', '/settings/payment-preferences');
+      if (typeof current !== 'object' || current === null) fail('The bank returned no current payment preferences to merge into');
+      return write('ebcustomerprofile', 'PUT', '/settings/payment-preferences', { json: { ...current, ...a.preferences } });
+    });
   });
 
 // ---------------------------------------------------------------------------
@@ -1153,11 +1264,13 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
 }));
 
 server.setRequestHandler(CallToolRequestSchema, async req => {
-  const { name, arguments: args = {} } = req.params;
+  const { name } = req.params;
+  const args = req.params.arguments ?? {};
   const t = TOOLS.find(x => x.name === name);
   if (!t) return { content: [{ type: 'text', text: `ERROR: unknown tool ${name}` }], isError: true };
   try {
-    const result = await t.run(args || {});
+    checkProperties(args, t.inputSchema, '');
+    const result = await t.run(args);
     return { content: [{ type: 'text', text: typeof result === 'string' ? result : JSON.stringify(result, null, 1) }] };
   } catch (e) {
     return { content: [{ type: 'text', text: `ERROR: ${e.message || String(e)}` }], isError: true };
