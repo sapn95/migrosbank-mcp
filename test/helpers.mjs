@@ -12,13 +12,18 @@ export const QRR = '21 00000 00003 13947 14300 09017';
 export const SCOR = 'RF18 5390 0754 7034';
 export const ADDRESS = { name: 'Example_Max Muster', street: 'Example_Strasse', street_number: '1', zip_code: '3000', city: 'Example_Bern' };
 
+// mockOpts.env is passed to the server; the rest configures the mock browser.
 export async function withBank(respond, fn, mockOpts = {}) {
-  const mock = await startMockBrowser({ respond, ...mockOpts });
-  const srv = await startServer({ MIGROSBANK_CDP_PORT: String(mock.port) });
+  const { env, ...browser } = mockOpts;
+  const mock = await startMockBrowser({ respond, ...browser });
+  let srv;
   try {
+    // Inside the try: if the server fails to start, the mock listener must
+    // still be closed or it keeps the test process alive.
+    srv = await startServer({ MIGROSBANK_CDP_PORT: String(mock.port), ...env });
     return await fn(srv, mock);
   } finally {
-    srv.stop();
+    srv?.stop();
     await mock.close();
   }
 }

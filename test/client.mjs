@@ -42,8 +42,18 @@ export async function startServer(env = {}, { timeout = 15000 } = {}) {
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: i, method, params }) + '\n');
     setTimeout(() => reject(new Error(`${method} timed out after ${timeout}ms`)), timeout).unref();
   });
-  const init = await rpc('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
-  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+  const exited = new Promise(resolve => { child.on('exit', code => resolve(code)); });
+  let init;
+  try {
+    init = await rpc('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+  } catch (e) {
+    // A child that never answers would keep its pipes, and so the test process, alive.
+    child.stdin.end();
+    child.kill();
+    await exited;
+    throw e;
+  }
   return {
     init, scratch,
     stderr: () => stderr,
@@ -56,6 +66,6 @@ export async function startServer(env = {}, { timeout = 15000 } = {}) {
       return { raw, data, isError: !!r.result?.isError };
     },
     stop() { child.stdin.end(); child.kill(); },
-    exited: new Promise(resolve => { child.on('exit', code => resolve(code)); }),
+    exited,
   };
 }

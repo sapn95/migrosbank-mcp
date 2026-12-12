@@ -36,6 +36,15 @@ if (rest.length > 1) {
 const base = rest[0] || 'origin/main';
 const FILE = 'index.js';
 
+// Stryker reads FILE from the working directory, the ranges below come from
+// the diff against HEAD. An uncommitted edit shifts lines, and the script would
+// mutate and report ranges that are no longer the changed ones.
+const dirty = spawnSync('git', ['status', '--porcelain', '--', FILE], { encoding: 'utf8' });
+if (dirty.status !== 0 || dirty.stdout.trim()) {
+  console.error(`${FILE} has uncommitted changes (or its state could not be read). Commit or stash them first, so the ranges match what Stryker reads.`);
+  process.exit(2);
+}
+
 // stderr ignored: a bad ref makes git say so in its own words, and then this
 // script says so in words that name what to do about it. One is enough.
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
