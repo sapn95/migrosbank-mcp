@@ -1,0 +1,65 @@
+{
+  "name": "migrosbank-mcp",
+  "version": "0.1.0",
+  "description": "MCP server for the Migros Bank e-banking: accounts, bookings, payments, standing orders, eBill, documents and cards, through your own logged-in browser session. Login and payment signing stay manual.",
+  "type": "module",
+  "bin": {
+    "migrosbank-mcp": "index.js"
+  },
+  "main": "index.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.29.0"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "migros-bank",
+    "e-banking",
+    "switzerland"
+  ],
+  "license": "MIT",
+  "author": "sapn95",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sapn95/migrosbank-mcp.git"
+  },
+  "homepage": "https://github.com/sapn95/migrosbank-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/sapn95/migrosbank-mcp/issues"
+  },
+  "scripts": {
+    "start": "node index.js",
+    "lint": "eslint .",
+    "smoke": "node scripts/smoke.mjs",
+    "hygiene": "node scripts/hygiene.mjs",
+    "test": "node --test --test-concurrency=1 test/*.test.mjs",
+    "coverage": "c8 --reporter=text-summary --reporter=text --include=index.js --check-coverage --lines 85 --functions 85 --branches 80 -- node --test --test-concurrency=1 test/*.test.mjs",
+    "gate": "node --check index.js && npm run lint && node scripts/smoke.mjs && node scripts/hygiene.mjs && npm run coverage",
+    "prepublishOnly": "node --check index.js && node scripts/smoke.mjs && node scripts/hygiene.mjs",
+    "mutate": "node scripts/mutate-changed.mjs",
+    "mutate:all": "stryker run"
+  },
+  "files": [
+    "index.js",
+    "README.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "overrides": {
+    "@hono/node-server": "^2.0.12",
+    "glob": "13.0.6"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@stryker-mutator/core": "^10.0.0",
+    "c8": "^12.0.0",
+    "eslint": "^10.8.0",
+    "globals": "^17.8.0"
+  }
+}

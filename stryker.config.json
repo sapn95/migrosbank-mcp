@@ -1,0 +1,16 @@
+{
+  "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "packageManager": "npm",
+  "testRunner": "command",
+  "commandRunner": {
+    "command": "node --test --test-concurrency=1 test/*.test.mjs"
+  },
+  "runner_comment": "The command runner, not tap: the tests drive the server as a separate stdio child, so an in-process mutant switch never reaches the code under test.",
+  "mutate": ["index.js"],
+  "coverageAnalysis": "off",
+  "incremental": false,
+  "timeoutMS": 30000,
+  "concurrency": 3,
+  "reporters": ["clear-text", "json"],
+  "thresholds": { "high": 90, "low": 70, "break": null }
+}
