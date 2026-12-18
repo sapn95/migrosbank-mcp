@@ -94,7 +94,7 @@ async function evaluate(state, msg) {
   const fakeDocument = { cookie: state.cookie };
   const fakeLocation = { origin: state.origin };
   const fakeFetch = async (url, init = {}) => {
-    const call = { url, method: init.method, headers: init.headers, credentials: init.credentials, body: init.body };
+    const call = { url, method: init.method, headers: init.headers, credentials: init.credentials, mode: init.mode, body: init.body };
     if (typeof init.body === 'string') call.json = JSON.parse(init.body);
     if (init.body instanceof FormData) {
       call.form = {};

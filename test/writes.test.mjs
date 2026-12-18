@@ -458,4 +458,41 @@ describe('exports', () => {
       assert.match((await srv.call('migrosbank_account_export', { account_id: 'a1', format: 'csv', from: '2026-01-01', to: '2026-01-31' })).raw, /no download url/);
     });
   });
+
+describe('export download', () => {
+  const link = c => (c.url.includes('/export/pdf') ? { body: { url: 'export/files/abc.pdf' } } : null);
+  const args = { account_id: 'a1', format: 'pdf', from: '2026-01-01', to: '2026-01-31' };
+
+  test('honours the bank timeout instead of aborting at once', async () => {
+    await rawWithBank(c => link(c) ?? new Promise(() => {}), async srv => {
+      const r = await srv.call('migrosbank_account_export', args);
+      assert.equal(r.isError, true);
+      assert.match(r.raw, /timed out after 300 ms/);
+      assert.doesNotMatch(r.raw, /HTTP undefined/);
+    }, { env: { MIGROSBANK_TIMEOUT_MS: '300' } });
+  });
+
+  test('a login page answered with HTTP 200 is not saved as the export', async () => {
+    await rawWithBank(c => link(c) ?? { raw: '<html>Login</html>', headers: { 'content-type': 'text/html; charset=utf-8' } }, async srv => {
+      const out = join(srv.scratch, 'e.pdf');
+      const r = await srv.call('migrosbank_account_export', { ...args, output_path: out });
+      assert.equal(r.isError, true);
+      assert.match(r.raw, /login page/);
+      assert.equal(existsSync(out), false);
+    });
+  });
+
+  test('a redirect to the login is refused too', async () => {
+    await rawWithBank(c => link(c) ?? { raw: 'x', redirectedTo: 'https://ebanking.migrosbank.ch/login' }, async srv => {
+      const r = await srv.call('migrosbank_account_export', args);
+      assert.match(r.raw, /login page/);
+    });
+  });
+
+  test('an HTTP error keeps its status in the message', async () => {
+    await rawWithBank(c => link(c) ?? { status: 500, raw: 'boom' }, async srv => {
+      assert.match((await srv.call('migrosbank_account_export', args)).raw, /HTTP 500/);
+    });
+  });
+});
 });
