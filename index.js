@@ -310,9 +310,13 @@ async function cdpEvaluate(expression) {
       e.afterSend = true;
       throw e;
     }
-    if (m.error) fail(`DevTools error: ${m.error.message}`);
+    // The expression was sent before either of these came back. A lost page
+    // context can answer this way after the request reached the bank, so a
+    // write must not read these as a clean failure.
+    const afterSend = msg => { const e = new ToolError(msg); e.afterSend = true; return e; };
+    if (m.error) throw afterSend(`DevTools error: ${m.error.message}`);
     if (m.result?.exceptionDetails) {
-      fail(`Page error: ${m.result.exceptionDetails.exception?.description || m.result.exceptionDetails.text}`);
+      throw afterSend(`Page error: ${m.result.exceptionDetails.exception?.description || m.result.exceptionDetails.text}`);
     }
     return m.result?.result?.value;
   } finally {
@@ -397,9 +401,12 @@ const seg = (v, field) => encodeURIComponent(idOf(v, field));
 // A write that timed out may still have been executed by the bank. Never
 // retried here: the caller has to look at the bank first.
 const failUnknown = (method, url, why) => {
-  throw new UnknownOutcomeError(
-    `OUTCOME UNKNOWN: ${method} ${url} may or may not have been executed by the bank (${why}). `
-    + 'Check the unreleased and pending payments (migrosbank_unreleased_list) before retrying; a retry can create a duplicate. Nothing was retried.');
+  // Payments are checked in the payment lists; for anything else those lists
+  // say nothing about the resource, so the user checks that resource itself.
+  const check = url.startsWith('/eb/ebpayment/')
+    ? 'Check the unreleased and pending payments (migrosbank_unreleased_list) before retrying; a retry can create a duplicate.'
+    : 'Verify the affected resource in e-banking before retrying; the payment lists do not show it.';
+  throw new UnknownOutcomeError(`OUTCOME UNKNOWN: ${method} ${url} may or may not have been executed by the bank (${why}). ${check} Nothing was retried.`);
 };
 
 // An expired session often answers 200 with the HTML login page, or redirects

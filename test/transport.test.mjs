@@ -101,6 +101,30 @@ describe('transport', () => {
     });
   });
 
+  test('an exception reply after a write was sent is outcome unknown, on a read a plain error', async () => {
+    await withBank(() => ({}), async (srv, mock) => {
+      mock.state.evaluateError = 'Error: Execution context was destroyed';
+      const w = await srv.call('migrosbank_payments_release', { confirm: true, payments: [{ payment_id: 'p1', order_id: 'o1' }] });
+      assert.equal(w.isError, true);
+      assert.match(w.raw, /OUTCOME UNKNOWN/);
+      assert.match(w.raw, /Execution context was destroyed/);
+      const r = await srv.call('migrosbank_accounts_list');
+      assert.match(r.raw, /Page error/);
+      assert.doesNotMatch(r.raw, /OUTCOME UNKNOWN/);
+    });
+  });
+
+  test('recovery advice names the resource: payment lists for payments, e-banking for the rest', async () => {
+    await withBank(() => new Promise(() => {}), async srv => {
+      const card = await srv.call('migrosbank_card_replace', { card_id: 'c1', confirm: true });
+      assert.match(card.raw, /OUTCOME UNKNOWN/);
+      assert.match(card.raw, /Verify the affected resource in e-banking/);
+      assert.doesNotMatch(card.raw, /migrosbank_unreleased_list/);
+      const pay = await srv.call('migrosbank_payments_release', { confirm: true, payments: [{ payment_id: 'p1', order_id: 'o1' }] });
+      assert.match(pay.raw, /migrosbank_unreleased_list/);
+    }, { env: { MIGROSBANK_TIMEOUT_MS: '300' } });
+  });
+
   test('a stalled browser run into the timeout', async () => {
     await withBank(() => new Promise(() => {}), async srv => {
       const r = await srv.call('migrosbank_accounts_list');
