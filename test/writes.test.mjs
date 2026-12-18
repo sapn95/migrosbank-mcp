@@ -427,6 +427,24 @@ describe('ebill, documents, cards, preferences', () => {
       assert.deepEqual(lastCall(mock).json, { a: 1, b: 3 });
     });
   });
+
+  test('preferences are not written when the current ones are not an object', async () => {
+    for (const answer of [{ status: 204 }, { body: [{ a: 1 }] }, { raw: 'plain text', headers: { 'content-type': 'text/plain' } }, { raw: 'null' }]) {
+      await withBank(c => (c.method === 'GET' ? answer : {}), async (srv, mock) => {
+        const r = await srv.call('migrosbank_payment_preferences_update', { preferences: { b: 3 } });
+        assert.equal(r.isError, true, JSON.stringify(answer));
+        assert.match(r.raw, /nothing was changed/);
+        assert.deepEqual(mock.calls.map(c => c.method), ['GET']);
+      });
+    }
+  });
+
+  test('a settings object that has a status field is merged like any other', async () => {
+    await withBank(c => (c.method === 'GET' ? { body: { status: 'x', a: 1 } } : {}), async (srv, mock) => {
+      await srv.call('migrosbank_payment_preferences_update', { preferences: { a: 2 } });
+      assert.deepEqual(lastCall(mock).json, { status: 'x', a: 2 });
+    });
+  });
 });
 
 describe('exports', () => {

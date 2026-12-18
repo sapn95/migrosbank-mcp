@@ -1276,8 +1276,12 @@ tool('migrosbank_payment_preferences_update',
     // Read, merge and write as one unit: two overlapping updates would
     // otherwise each write back the old value of the other's field.
     return serialized('payment-preferences', async () => {
-      const current = await bank('ebcustomerprofile', 'GET', '/settings/payment-preferences');
-      if (typeof current !== 'object' || current === null) fail('The bank returned no current payment preferences to merge into');
+      const res = await bank('ebcustomerprofile', 'GET', '/settings/payment-preferences', { raw: true });
+      let current;
+      try { current = res.text ? JSON.parse(res.text) : undefined; } catch { current = undefined; }
+      // An empty 2xx or a JSON array is not a settings object; a full PUT built
+      // from it would overwrite the real preferences.
+      if (typeof current !== 'object' || current === null || Array.isArray(current)) fail('The bank returned no current payment preferences object to merge into; nothing was changed');
       return write('ebcustomerprofile', 'PUT', '/settings/payment-preferences', { json: { ...current, ...a.preferences } });
     });
   });
