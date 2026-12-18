@@ -929,6 +929,12 @@ tool('migrosbank_payment_create_from_qr_bill',
     if (amount === undefined) fail('The bill carries no amount; pass amount');
     const ref = bill.referenceNumber || undefined;
     const type = bill.referenceType;
+    // A reference that the mapping below would drop silently makes the
+    // beneficiary unable to match the payment. Only a complete pair passes.
+    if (ref !== undefined && type !== 'QRR' && type !== 'SCOR') {
+      fail(`The bill has a reference number but the reference type is ${JSON.stringify(type ?? null)}, not QRR or SCOR; refusing to create a payment that would lose it`);
+    }
+    if ((type === 'QRR' || type === 'SCOR') && ref === undefined) fail(`The bill says reference type ${type} but carries no reference number`);
     const addr = x => x && ({
       name: x.name, street: x.street || undefined, street_number: x.streetNumber || undefined,
       zip_code: x.zipCode, city: x.city, country_code: x.countryCode || 'CH',
