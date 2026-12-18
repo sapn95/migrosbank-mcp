@@ -1077,15 +1077,18 @@ tool('migrosbank_payments_release',
       try {
         out.standingOrders = await write('ebpayment', 'POST', '/unreleased-standingorders/actions/release', { json: standing });
       } catch (e) {
-        // The payments are already released. Throwing here would hide that and
+        // The payment request is already sent. Throwing here would hide that and
         // invite a retry that sends them again.
         if (!out.payments) throw e;
+        // A 2xx for the batch is all the bank has said. No per-item answer is
+        // assumed, so no payment is claimed as released.
+        const paymentsNote = 'Release was requested for the payments and the bank answered 2xx. That does not prove every payment in the batch was accepted: check each payment\'s status in e-banking.';
         if (e instanceof UnknownOutcomeError) {
           out.standingOrders = { status: 'unknown', error: e.message };
-          out.partial = 'The payments were released. The standing-order release has an UNKNOWN outcome: it may have been accepted. Check migrosbank_unreleased_list before releasing anything again.';
+          out.partial = `${paymentsNote} The standing-order release has an UNKNOWN outcome: it may have been accepted. Check migrosbank_unreleased_list before releasing anything again.`;
         } else {
           out.standingOrders = { status: 'failed', error: e.message };
-          out.partial = 'The payments were released, the standing orders were NOT. Release only the standing orders again, after checking migrosbank_unreleased_list.';
+          out.partial = `${paymentsNote} The standing-order request failed, so the standing orders were not released. Check migrosbank_unreleased_list, then release only what is still listed.`;
         }
       }
     }
