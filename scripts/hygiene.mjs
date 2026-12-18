@@ -46,7 +46,9 @@ const MAIL_OK = /^(?:noreply@github\.com|[^@\s]+@(?:users\.noreply\.github\.com|
 // the German side — these must not fire on ordinary words — and deliberately
 // broad on anything that names or reaches a person.
 const PERSONAL = [
-  [/\bCH\d{2}[ ]?\d{4}[ ]?\d{4}[ ]?\d{4}[ ]?\d{4}[ ]?\d?/, 'looks like an IBAN'],
+  // Swiss IBAN: CH, two check digits, a five-digit clearing number, then a
+  // twelve-character account field that may hold letters.
+  [/\bCH\d{2}[ ]?\d{4}[ ]?\d[0-9A-Z]{3}[ ]?[0-9A-Z]{4}[ ]?[0-9A-Z]{4}[ ]?[0-9A-Z]?/, 'looks like an IBAN'],
   [/\b756\.\d{4}\.\d{4}\.\d{2}\b/, 'Swiss social-security number'],
   [/\bBE[ ]?\d{5,6}\b/, 'vehicle plate'],
   [/\+41[ ]?\d{2}[ ]?\d{3}[ ]?\d{2}[ ]?\d{2}|\b07[5-9][ ]?\d{3}[ ]?\d{2}[ ]?\d{2}\b/, 'Swiss phone number'],
