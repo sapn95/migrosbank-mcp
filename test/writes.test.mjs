@@ -307,6 +307,22 @@ describe('qr-bill', () => {
     });
   });
 
+  test('a reference that would be dropped is refused, not silently omitted', async () => {
+    const body = over => c => (c.url.endsWith('/qrbill/upload') ? { body: { ...BILL, ...over } } : {});
+    for (const over of [{ referenceType: undefined }, { referenceType: 'NON' }, { referenceType: 'XYZ' }, { referenceType: 'QRR', referenceNumber: '' }, { referenceType: 'SCOR', referenceNumber: undefined }]) {
+      await withBank(body(over), async (srv, mock) => {
+        const r = await srv.call('migrosbank_payment_create_from_qr_bill', { file_path: pdf(srv.scratch), debit_account_id: 'a1' });
+        assert.equal(r.isError, true, JSON.stringify(over));
+        assert.match(r.raw, /reference/i);
+        assert.ok(mock.calls.every(c => /qrbill\/upload/.test(c.url)), 'nothing but the read-only upload');
+      });
+    }
+    // A bill without any reference stays valid.
+    await withBank(body({ referenceType: 'NON', referenceNumber: '' }), async srv => {
+      assert.equal((await srv.call('migrosbank_payment_create_from_qr_bill', { file_path: pdf(srv.scratch), debit_account_id: 'a1' })).isError, false);
+    });
+  });
+
   test('bad files are refused before upload', async () => {
     await withBank(respond, async (srv, mock) => {
       mkdirSync(srv.scratch, { recursive: true });
