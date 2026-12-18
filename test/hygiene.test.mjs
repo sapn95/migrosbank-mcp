@@ -259,6 +259,35 @@ describe('the hygiene scan', () => {
     assert.ok(!out.includes('Rechnung'), `the path was echoed into the report:\n${out}`);
   });
 
+  test('no diagnostic about a denylisted path prints the path', () => {
+    const list = join(mkdtempSync(join(tmpdir(), 'mcp-denylist-')), 'denylist.txt');
+    writeFileSync(list, 'Schnürkli\n');
+    // One path per diagnostic: content scan, credential file, screenshot,
+    // unreadable working copy.
+    const dir = repo({
+      'Schnürkli-content.txt': `key ${AWS_KEY}\n`,
+      '.env.Schnürkli': 'X=1\n',
+      'Schnürkli-shot.png': 'x',
+      'Schnürkli-dir.txt': 'x\n',
+    });
+    unlinkSync(join(dir, 'Schnürkli-dir.txt'));
+    mkdirSync(join(dir, 'Schnürkli-dir.txt'));
+    const { code, out } = scan(dir, list);
+    assert.equal(code, 1, out);
+    assert.ok(!out.includes('Schnürkli') && !out.includes('Schnurkli'), `a path was echoed into the report:\n${out}`);
+    assert.match(out, /<tracked path #\d+, name withheld> \(.*\):\d+: /, 'content scan keeps its line number');
+    assert.match(out, /name withheld>: session\/credential file is tracked/);
+    assert.match(out, /name withheld>: a tracked document or screenshot/);
+    assert.match(out, /name withheld>: the working copy exists but could not be read/);
+  });
+
+  test('a path without a denylisted term is still named in diagnostics', () => {
+    const list = join(mkdtempSync(join(tmpdir(), 'mcp-denylist-')), 'denylist.txt');
+    writeFileSync(list, 'Schnürkli\n');
+    const { out } = scan(repo({ 'plain.txt': `key ${AWS_KEY}\n` }), list);
+    assert.match(out, /plain\.txt \(.*\):1: /);
+  });
+
   test('scans the working tree during an unfinished merge, and quietly', () => {
     // A conflicted path is in the index at stages 1 to 3 and at no stage 0, so
     // `git show :path` refuses it — and execFileSync hands git's "fatal:"

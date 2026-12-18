@@ -122,6 +122,13 @@ const denylist = existsSync(DENYLIST_PATH)
       .filter(l => l && !l.startsWith('#')).map(nfc)
   : null;
 
+// The name a diagnostic may print. A path that contains a denylisted term is
+// shown as its position in the tracked list instead, so no message about it,
+// whatever the category, carries the name it was reported for.
+const shown = e => (denylist || []).some(t => nfc(e.name).includes(t) || nfc(e.bytes).includes(t))
+  ? `<tracked path #${tracked.indexOf(e) + 1}, name withheld>`
+  : e.name;
+
 let bad = 0;
 for (const e of files) {
   // A gitlink is another repository's commit id, not a file here: there is
@@ -154,10 +161,10 @@ for (const e of files) {
   // readable copy at all is the shape every one of these misses has taken so
   // far, and each time the summary went on to count the file as clean.
   if (!versions.size) {
-    console.log(`FAIL  ${e.name}: tracked, but no copy of it could be read — nothing was scanned`); bad++; continue;
+    console.log(`FAIL  ${shown(e)}: tracked, but no copy of it could be read — nothing was scanned`); bad++; continue;
   }
-  if (indexUnreadable) { console.log(`FAIL  ${e.name}: the staged copy could not be read — only the other copy was scanned`); bad++; }
-  if (workingUnreadable) { console.log(`FAIL  ${e.name}: the working copy exists but could not be read — only the staged copy was scanned`); bad++; }
+  if (indexUnreadable) { console.log(`FAIL  ${shown(e)}: the staged copy could not be read — only the other copy was scanned`); bad++; }
+  if (workingUnreadable) { console.log(`FAIL  ${shown(e)}: the working copy exists but could not be read — only the staged copy was scanned`); bad++; }
   for (const [rawBody, where] of versions) {
     // npm copies a package's own deprecation text into the lockfile, and some of
     // those texts name a maintainer's address. That is the registry's text, not
@@ -166,7 +173,7 @@ for (const e of files) {
     // Each copy on its own. Scanning the two of them glued together reported a
     // line number counted through the whole join, so a key on line 4 of a
     // four-line file was announced at line 45 and read like a false positive.
-    const at = `${e.name} (${where})`;
+    const at = `${shown(e)} (${where})`;
     // A source file writes a multi-line postal address as one string with \n in
     // it — two literal characters, not a break. The word-boundary anchors then
     // see `n` running into the capital and match nothing, so an address inside a
@@ -201,14 +208,14 @@ for (const e of files) {
 // ones people actually fill in — went straight past it.
 for (const e of tracked) {
   // The path itself can carry a denylisted name even when the content is
-  // clean. The path is never printed, only that it matched.
+  // clean. The path is never printed, only that it matched (see shown()).
   for (const term of denylist || []) {
     if (nfc(e.name).includes(term)) { console.log(`FAIL  a tracked file path contains a denylisted term (${term.length} chars)`); bad++; }
   }
   if (/(^|\/)(state\.json|\.env(\..+)?|.*token.*cache.*)$/.test(e.bytes) && !/\.env\.(example|sample|template)$/.test(e.bytes)) {
-    console.log(`FAIL  ${e.name}: session/credential file is tracked`); bad++;
+    console.log(`FAIL  ${shown(e)}: session/credential file is tracked`); bad++;
   }
-  if (/\.(pdf|png|jpg|jpeg)$/i.test(e.bytes)) { console.log(`FAIL  ${e.name}: a tracked document or screenshot — these repos have no reason to hold one`); bad++; }
+  if (/\.(pdf|png|jpg|jpeg)$/i.test(e.bytes)) { console.log(`FAIL  ${shown(e)}: a tracked document or screenshot — these repos have no reason to hold one`); bad++; }
 }
 
 // Commits carry an identity too, and no scan of the working tree can see it.
