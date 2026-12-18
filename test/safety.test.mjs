@@ -164,7 +164,8 @@ describe('a mixed release', () => {
       assert.deepEqual(r.data.payments.response, { released: 'per bank' });
       assert.equal(r.data.standingOrders.status, 'failed');
       assert.match(r.data.standingOrders.error, /HTTP 500/);
-      assert.match(r.data.partial, /payments were released/);
+      assert.match(r.data.partial, /release was requested.*answered 2xx.*check each payment's status in e-banking/i);
+      assert.doesNotMatch(r.data.partial, /were released/i, 'a 2xx for the batch is not a per-payment release');
       assert.equal(mock.calls.length, 2);
     });
   });
@@ -177,7 +178,8 @@ describe('a mixed release', () => {
       assert.equal(r.data.standingOrders.status, 'unknown');
       assert.match(r.data.standingOrders.error, /OUTCOME UNKNOWN/);
       assert.match(r.data.partial, /UNKNOWN/);
-      assert.doesNotMatch(r.data.partial, /NOT/);
+      assert.match(r.data.partial, /check each payment's status in e-banking/);
+      assert.doesNotMatch(r.data.partial, /were released|NOT/);
     }, FAST);
   });
 
