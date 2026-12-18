@@ -146,6 +146,18 @@ describe('the hygiene scan', () => {
     assert.ok(!/github\.com/.test(out), `an SSH remote was read as somebody's address:\n${out}`);
   });
 
+  test('a Swiss IBAN with letters in the account field is caught, spaced or compact', () => {
+    // Assembled at runtime, like the key above.
+    const spaced = ['CH93', '0076', '2AB1', '6238', '5295', '7'].join(' ');
+    const compact = spaced.replace(/ /g, '');
+    for (const text of [spaced, compact]) {
+      const { code, out } = scan(repo({ 'notes.txt': `account ${text}\n` }));
+      assert.equal(code, 1, out);
+      assert.match(out, /looks like an IBAN/);
+      assert.ok(!out.includes(compact.slice(4, 12)), `the number was echoed:\n${out}`);
+    }
+  });
+
   test('an allowed domain worn as a suffix is not an allowed address', () => {
     // In a file this is caught for a reason worth pinning down: what finds an
     // address stops at the second @, so what the rule is handed is the real
