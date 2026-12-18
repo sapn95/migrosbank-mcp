@@ -1080,8 +1080,13 @@ tool('migrosbank_payments_release',
         // The payments are already released. Throwing here would hide that and
         // invite a retry that sends them again.
         if (!out.payments) throw e;
-        out.standingOrders = { status: 'failed', error: e.message };
-        out.partial = 'The payments were released, the standing orders were NOT. Release only the standing orders again, after checking migrosbank_unreleased_list.';
+        if (e instanceof UnknownOutcomeError) {
+          out.standingOrders = { status: 'unknown', error: e.message };
+          out.partial = 'The payments were released. The standing-order release has an UNKNOWN outcome: it may have been accepted. Check migrosbank_unreleased_list before releasing anything again.';
+        } else {
+          out.standingOrders = { status: 'failed', error: e.message };
+          out.partial = 'The payments were released, the standing orders were NOT. Release only the standing orders again, after checking migrosbank_unreleased_list.';
+        }
       }
     }
     return out;

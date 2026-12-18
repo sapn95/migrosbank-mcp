@@ -169,6 +169,18 @@ describe('a mixed release', () => {
     });
   });
 
+  test('a standing-order release that times out stays unknown, not failed', async () => {
+    await withBank(c => (c.url.includes('standingorders') ? new Promise(() => {}) : { body: { released: 'per bank' } }), async srv => {
+      const r = await srv.call('migrosbank_payments_release', args);
+      assert.equal(r.isError, false, r.raw);
+      assert.deepEqual(r.data.payments.response, { released: 'per bank' });
+      assert.equal(r.data.standingOrders.status, 'unknown');
+      assert.match(r.data.standingOrders.error, /OUTCOME UNKNOWN/);
+      assert.match(r.data.partial, /UNKNOWN/);
+      assert.doesNotMatch(r.data.partial, /NOT/);
+    }, FAST);
+  });
+
   test('standing orders alone failing is a plain error', async () => {
     await withBank(() => ({ status: 500, raw: 'boom' }), async srv => {
       const r = await srv.call('migrosbank_payments_release', { confirm: true, standing_orders: args.standing_orders });
