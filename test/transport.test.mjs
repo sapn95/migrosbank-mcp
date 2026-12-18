@@ -129,4 +129,35 @@ describe('transport', () => {
     const srv = await startServer({ MIGROSBANK_CDP_PORT: String(mock.port) });
     try { assert.equal((await srv.call('migrosbank_status')).isError, true); } finally { srv.stop(); }
   });
+
+  test('every request is same-origin, so the browser refuses a redirect off the bank', async () => {
+    await withBank(() => ({ body: [] }), async (srv, mock) => {
+      await srv.call('migrosbank_accounts_list');
+      assert.equal(lastCall(mock).mode, 'same-origin');
+    });
+  });
+
+  test('a lost answer to a write is outcome unknown, to a read a plain failure', async () => {
+    const lost = () => { throw new TypeError('network error'); };
+    await withBank(lost, async srv => {
+      const w = await srv.call('migrosbank_card_contactless_set', { card_id: 'c1', activate: true });
+      assert.equal(w.isError, true);
+      assert.match(w.raw, /OUTCOME UNKNOWN/);
+      assert.match(w.raw, /Nothing was retried/);
+      const r = await srv.call('migrosbank_accounts_list');
+      assert.equal(r.isError, true);
+      assert.match(r.raw, /request to the bank failed/);
+      assert.doesNotMatch(r.raw, /OUTCOME UNKNOWN/);
+    });
+  });
+
+  test('a missing CSRF token is still a definite refusal, not an unknown outcome', async () => {
+    await withBank(() => ({ body: {} }), async (srv, mock) => {
+      const w = await srv.call('migrosbank_card_contactless_set', { card_id: 'c1', activate: true });
+      assert.equal(w.isError, true);
+      assert.match(w.raw, /no CSRF-TOKEN/);
+      assert.doesNotMatch(w.raw, /OUTCOME UNKNOWN/);
+      assert.equal(mock.calls.length, 0);
+    }, { cookie: 'JSESSIONID=hidden' });
+  });
 });

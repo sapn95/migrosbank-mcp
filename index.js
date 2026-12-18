@@ -60,6 +60,8 @@ const ABORT_GRACE_MS = 2000;
 // ---------------------------------------------------------------------------
 
 class ToolError extends Error {}
+// A failure after which the bank may or may not have acted; see failUnknown().
+class UnknownOutcomeError extends ToolError {}
 const fail = msg => { throw new ToolError(msg); };
 
 // ---------------------------------------------------------------------------
@@ -348,11 +350,15 @@ const PAGE_FETCH = `async (a) => {
   const timer = setTimeout(() => ctl.abort(), a.timeoutMs);
   let r, buf;
   try {
-    r = await fetch(a.url, { method: a.method, headers, body, credentials: 'include', signal: ctl.signal });
+    // same-origin: the browser itself refuses a redirect that leaves the bank.
+    r = await fetch(a.url, { method: a.method, headers, body, credentials: 'include', mode: 'same-origin', signal: ctl.signal });
     buf = new Uint8Array(await r.arrayBuffer());
   } catch (e) {
     if (ctl.signal.aborted) return { aborted: true };
-    throw e;
+    // The request may have reached the bank before this failed (connection
+    // lost, body cut off, redirect refused). Not a missing token, not an HTTP
+    // answer: the caller decides what that means for a write.
+    return { networkError: String((e && e.message) || e) };
   } finally {
     clearTimeout(timer);
   }
@@ -390,9 +396,11 @@ const seg = (v, field) => encodeURIComponent(idOf(v, field));
 
 // A write that timed out may still have been executed by the bank. Never
 // retried here: the caller has to look at the bank first.
-const outcomeUnknown = (method, url, why) =>
-  `OUTCOME UNKNOWN: ${method} ${url} may or may not have been executed by the bank (${why}). `
-  + 'Check the unreleased and pending payments (migrosbank_unreleased_list) before retrying; a retry can create a duplicate. Nothing was retried.';
+const failUnknown = (method, url, why) => {
+  throw new UnknownOutcomeError(
+    `OUTCOME UNKNOWN: ${method} ${url} may or may not have been executed by the bank (${why}). `
+    + 'Check the unreleased and pending payments (migrosbank_unreleased_list) before retrying; a retry can create a duplicate. Nothing was retried.');
+};
 
 // An expired session often answers 200 with the HTML login page, or redirects
 // to it. Neither is data.
@@ -405,31 +413,26 @@ function looksLikeLogin(res, accept) {
   return /html/i.test(res.contentType || '') && !/html/i.test(accept);
 }
 
-// One request to the bank. Returns the parsed body; a non-2xx answer is thrown
-// with the bank's own text so the caller sees what the bank said.
-async function bank(module, method, path, opts = {}) {
-  const args = {
-    url: buildUrl(module, path, opts.query),
-    method,
-    accept: opts.accept || 'application/json',
-    json: opts.json,
-    multipart: opts.multipart,
-    binary: opts.binary === true,
-    timeoutMs: TIMEOUT_MS,
-  };
-  const isWrite = method !== 'GET';
+// One request through the logged-in tab, with every answer that is not data
+// turned into an error. Returns the page-side result of a 2xx answer.
+async function exchange(args) {
+  const isWrite = args.method !== 'GET';
   let res;
   try {
     res = await cdpEvaluate(`(${PAGE_FETCH})(${JSON.stringify(args)})`);
   } catch (e) {
-    if (isWrite && e.afterSend) fail(outcomeUnknown(method, args.url, e.message));
+    if (isWrite && e.afterSend) failUnknown(args.method, args.url, e.message);
     throw e;
   }
   if (!res || typeof res !== 'object') fail('The browser returned no answer');
   if (res.pageError) fail(res.pageError);
   if (res.aborted) {
-    if (isWrite) fail(outcomeUnknown(method, args.url, `no answer within ${TIMEOUT_MS} ms, request aborted`));
-    fail(`Bank request timed out after ${TIMEOUT_MS} ms`);
+    if (isWrite) failUnknown(args.method, args.url, `no answer within ${args.timeoutMs} ms, request aborted`);
+    fail(`Bank request timed out after ${args.timeoutMs} ms`);
+  }
+  if (res.networkError) {
+    if (isWrite) failUnknown(args.method, args.url, `the answer was lost: ${res.networkError}`);
+    fail(`The request to the bank failed: ${res.networkError}`);
   }
   if (looksLikeLogin(res, args.accept)) {
     fail('The bank answered with a login page instead of data. The session is probably expired: log in again in the browser.');
@@ -439,8 +442,23 @@ async function bank(module, method, path, opts = {}) {
   }
   if (!res.ok) {
     const body = res.text !== undefined ? res.text.slice(0, 2000) : `<${res.contentType || 'binary'}>`;
-    fail(`The bank answered HTTP ${res.status} for ${method} ${args.url}: ${body}`);
+    fail(`The bank answered HTTP ${res.status} for ${args.method} ${args.url}: ${body}`);
   }
+  return res;
+}
+
+// One request to the bank. Returns the parsed body; a non-2xx answer is thrown
+// with the bank's own text so the caller sees what the bank said.
+async function bank(module, method, path, opts = {}) {
+  const res = await exchange({
+    url: buildUrl(module, path, opts.query),
+    method,
+    accept: opts.accept || 'application/json',
+    json: opts.json,
+    multipart: opts.multipart,
+    binary: opts.binary === true,
+    timeoutMs: TIMEOUT_MS,
+  });
   if (opts.raw) return res;
   if (res.text === undefined || res.text === '') return { status: res.status };
   try { return JSON.parse(res.text); } catch { return res.text; }
@@ -845,8 +863,7 @@ tool('migrosbank_account_export',
     const rel = url.replace(/^\/+/, '');
     const path = rel.startsWith('eb/') ? `/${rel}` : `/eb/ebaccount/api/${rel}`;
     if (/^[a-z]+:/i.test(url) || path.includes('..')) fail('The bank gave a download url outside the e-banking; refusing to follow it');
-    const res = await cdpEvaluate(`(${PAGE_FETCH})(${JSON.stringify({ url: path, method: 'GET', accept: '*/*', binary: true })})`);
-    if (!res?.ok) fail(`Download answered HTTP ${res?.status}`);
+    const res = await exchange({ url: path, method: 'GET', accept: '*/*', binary: true, timeoutMs: TIMEOUT_MS });
     return saveResponse(res, a.output_path, `export-${from}-${to}.${format === 'pdf' ? 'pdf' : format === 'csv' ? 'csv' : 'xml'}`);
   });
 
