@@ -26,9 +26,9 @@
 # nothing from the pull request is ever checked out or executed here: the job
 # talks to the API and nothing else, and it must stay that way. Dependabot runs
 # start from a read-only token, which the permissions block below raises —
-# GitHub's documented recipe for this job. A run on this trigger belongs to the
-# base commit, so none of its check runs sit on the pull request's head and the
-# exclusion of "our own" checks below simply finds nothing to exclude.
+# GitHub's documented recipe for this job. The definition comes from the base
+# branch, but the run and its checks still hang on the pull request's head
+# commit, so the exclusion of "our own" checks below is needed here too.
 name: dependabot auto-merge
 
 on:
