@@ -4,13 +4,9 @@
 
 Read and manage your **Migros Bank** e-banking from an MCP client: accounts, bookings, payments, standing orders, eBill, documents and cards. It works through your own logged-in browser.
 
-[![npm](https://img.shields.io/npm/v/migrosbank-mcp?style=flat-square&logo=npm&logoColor=white&label=npm&color=CB3837)](https://www.npmjs.com/package/migrosbank-mcp)
-&nbsp;
 [![CI](https://img.shields.io/github/actions/workflow/status/sapn95/migrosbank-mcp/ci.yml?branch=main&style=flat-square&logo=github&logoColor=white&label=CI)](https://github.com/sapn95/migrosbank-mcp/actions/workflows/ci.yml)
 &nbsp;
-[![node](https://img.shields.io/node/v/migrosbank-mcp?style=flat-square&logo=nodedotjs&logoColor=white&color=5FA04E)](https://nodejs.org)
-&nbsp;
-[![licence](https://img.shields.io/npm/l/migrosbank-mcp?style=flat-square&color=4C5B5C)](LICENSE)
+[![licence](https://img.shields.io/github/license/sapn95/migrosbank-mcp?style=flat-square&color=4C5B5C)](LICENSE)
 
 </div>
 
@@ -72,7 +68,8 @@ The CSRF token (cookie `CSRF-TOKEN`) is read in the page and sent as
    claude mcp add migrosbank -s user -- node ~/git/migrosbank-mcp/index.js
    ```
 
-   Or from npm once released: `npx -y migrosbank-mcp`.
+   The package is not on npm. Run it from a checkout, as above, and do not
+   install or `npx` anything of this name from the registry.
 
 Node 22 or newer is required (the global `WebSocket`).
 
