@@ -518,7 +518,13 @@ function saveBytes(base64, filePath) {
 
 function fileNameFrom(res, fallback) {
   const m = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(res.contentDisposition || '');
-  return safeFileName(m ? decodeURIComponent(m[1]) : '', fallback);
+  let name = m ? m[1] : '';
+  // A plain filename="…" is not percent-encoded, so a bare % in it ("Auszug
+  // 100%.csv") is no escape and decodeURIComponent throws on it. That was the
+  // end of a download the bank had already answered. The name as it came is
+  // good enough: safeFileName cleans whatever it is given.
+  try { name = decodeURIComponent(name); } catch { /* not an encoded name */ }
+  return safeFileName(name, fallback);
 }
 
 // Saves the body of a raw response, text or binary, and says where.
