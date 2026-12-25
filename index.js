@@ -122,9 +122,12 @@ function dateOf(value, field) {
 
 const optDate = (v, f) => (v === undefined ? undefined : dateOf(v, f));
 
-// A path segment or id. Strict, because it ends up in a URL.
+// A path segment or id. Strict, because it ends up in a URL. Dots alone are
+// not an id: encodeURIComponent leaves "." and ".." as they are and the
+// browser resolves them as path segments, so card_id ".." sent the request to
+// /cards/../contactless, which is another path than the tool is written for.
 function idOf(value, field) {
-  if ((typeof value !== 'string' && typeof value !== 'number') || !/^[A-Za-z0-9._:-]{1,80}$/.test(String(value))) {
+  if ((typeof value !== 'string' && typeof value !== 'number') || !/^(?!\.+$)[A-Za-z0-9._:-]{1,80}$/.test(String(value))) {
     fail(`${field} is missing or not a plain identifier`);
   }
   return String(value);

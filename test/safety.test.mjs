@@ -2,7 +2,7 @@
 // session, hostile arguments, overlapping calls.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { withBank as rawWithBank, withNext, IBAN, ADDRESS } from './helpers.mjs';
+import { withBank as rawWithBank, lastCall, withNext, IBAN, ADDRESS } from './helpers.mjs';
 import { startServer } from './client.mjs';
 
 const withBank = (respond, fn, opts) => rawWithBank(withNext(respond), fn, opts);
@@ -120,6 +120,36 @@ describe('argument validation against the schema', () => {
     await withBank(() => ({}), async srv => {
       const r = await srv.call('migrosbank_payment_create_domestic', { ...DOMESTIC, amount: true });
       assert.match(r.raw, /amount must be of type number or string/);
+    });
+  });
+});
+
+describe('identifiers that go into a URL', () => {
+  // "." and ".." survive encodeURIComponent and are resolved by the browser
+  // as path segments, so the request would leave for a path nobody wrote.
+  const DOTS = [
+    ['migrosbank_account_get', id => ({ account_id: id }), /account_id is missing or not a plain identifier/],
+    ['migrosbank_card_contactless_set', id => ({ card_id: id, activate: true }), /card_id is missing or not a plain identifier/],
+    ['migrosbank_payment_delete', id => ({ payment_id: id, order_id: 'X1', confirm: true }), /payment_id is missing or not a plain identifier/],
+  ];
+  for (const [name, args, re] of DOTS) {
+    test(`${name} refuses an id made of dots before any request`, async () => {
+      await withBank(() => ({}), async (srv, mock) => {
+        for (const id of ['.', '..', '...']) {
+          const r = await srv.call(name, args(id));
+          assert.equal(r.isError, true, `${id}: ${r.raw}`);
+          assert.match(r.raw, re);
+        }
+        assert.equal(mock.calls.length, 0);
+      });
+    });
+  }
+
+  test('an id that merely contains dots is still an id', async () => {
+    await withBank(() => ({ body: {} }), async (srv, mock) => {
+      const r = await srv.call('migrosbank_account_get', { account_id: 'a.1..b' });
+      assert.equal(r.isError, false, r.raw);
+      assert.equal(lastCall(mock).url, '/eb/ebaccount/api/accounts/a.1..b');
     });
   });
 });
