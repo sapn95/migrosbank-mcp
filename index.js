@@ -407,10 +407,11 @@ const seg = (v, field) => encodeURIComponent(idOf(v, field));
 const failUnknown = (method, url, why) => {
   // Payments are checked in the payment lists; for anything else those lists
   // say nothing about the resource, so the user checks that resource itself.
-  // The bank may still be working on an order whose answer was given up on, so
-  // a list without it right afterwards proves nothing.
+  // The bank may still be working on a request whose answer was given up on. So
+  // right afterwards a list without the new order proves nothing, and neither
+  // does one that still has the order that was to be released.
   const check = url.startsWith('/eb/ebpayment/')
-    ? 'Check the unreleased and pending payments (migrosbank_unreleased_list) before retrying; a retry can create a duplicate. An order that is not there yet may still appear: look again later before you create it a second time.'
+    ? 'Check the unreleased and pending payments (migrosbank_unreleased_list) before retrying; a retry can create a duplicate. Right afterwards the list proves nothing yet, because the bank may still be working on it: look again later before you send it a second time.'
     : 'Verify the affected resource in e-banking before retrying; the payment lists do not show it.';
   throw new UnknownOutcomeError(`OUTCOME UNKNOWN: ${method} ${url} may or may not have been executed by the bank (${why}). ${check} Nothing was retried.`);
 };

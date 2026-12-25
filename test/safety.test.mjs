@@ -72,7 +72,7 @@ describe('an answer from a gateway in front of the bank', () => {
         assert.equal(r.isError, true);
         assert.match(r.raw, new RegExp(`OUTCOME UNKNOWN.*HTTP ${lost.status}`));
         assert.match(r.raw, /migrosbank_unreleased_list/);
-        assert.match(r.raw, /look again later/, 'the order may not be on the list yet');
+        assert.match(r.raw, /proves nothing yet.*look again later/, 'the order may not be on the list yet');
         assert.doesNotMatch(r.raw, /log in/i);
         assert.equal(orders.length, 1, 'the bank has the order, and it was sent once');
       }
