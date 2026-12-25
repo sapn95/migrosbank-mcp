@@ -110,8 +110,8 @@ been executed by the bank: it ran into the timeout (the in-page request is then
 aborted), the connection broke, or a gateway answered in the bank's place, for
 example with HTTP 502, 503 or 504. The tool returns `OUTCOME UNKNOWN` and never
 retries. Look at `unreleased_list` before you create the payment again,
-otherwise you can end up with two. An order that is not there right afterwards
-may still appear, so look a second time a little later.
+otherwise you can end up with two. Right afterwards the list proves nothing yet,
+because the bank may still be working on it, so look again a little later.
 
 **Overlapping calls.** Booking searches (init and search) and payment
 preference updates (read, merge, write) run one at a time within the server
