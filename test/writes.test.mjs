@@ -467,6 +467,24 @@ describe('exports', () => {
     });
   });
 
+  test('a file name with a bare % in it does not end the download', async () => {
+    // filename="Auszug 100%.csv" is not percent-encoded, and decoding it threw
+    // "URI malformed" after the bank had already answered.
+    const csv = 'Datum;Betrag\n';
+    const named = name => ({ raw: csv, headers: { 'content-type': 'text/csv', 'content-disposition': `attachment; filename="${name}"` } });
+    await withBank(() => named('Example 100%.csv'), async srv => {
+      const r = await srv.call('migrosbank_bookings_csv', { account_id: 'a1', from: '2026-01-01', to: '2026-01-31' });
+      assert.equal(r.isError, false, r.raw);
+      assert.equal(r.data.path, join(srv.scratch, 'out', 'Example_100_.csv'));
+      assert.equal(readFileSync(r.data.path, 'utf8'), csv);
+    });
+    // A name that is encoded is still decoded.
+    await withBank(() => named('Example%20Auszug.csv'), async srv => {
+      const r = await srv.call('migrosbank_bookings_csv', { account_id: 'a1', from: '2026-01-01', to: '2026-01-31' });
+      assert.equal(r.data.path, join(srv.scratch, 'out', 'Example_Auszug.csv'));
+    });
+  });
+
   test('account_export follows the url the bank gives, relative to the api base', async () => {
     const pdf = Buffer.from('%PDF-1.4 Example');
     await withBank(c => (c.url.includes('/export/pdf') ? { body: { url: 'export/files/abc.pdf' } } : { raw: pdf, headers: { 'content-type': 'application/pdf' } }), async (srv, mock) => {
