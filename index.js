@@ -401,15 +401,34 @@ function buildUrl(module, path, query) {
 
 const seg = (v, field) => encodeURIComponent(idOf(v, field));
 
-// A write that timed out may still have been executed by the bank. Never
-// retried here: the caller has to look at the bank first.
+// A write whose answer was lost (a time-out, a broken connection, a gateway
+// that answered in the bank's place) may still have been executed by the bank.
+// Never retried here: the caller has to look at the bank first.
 const failUnknown = (method, url, why) => {
   // Payments are checked in the payment lists; for anything else those lists
   // say nothing about the resource, so the user checks that resource itself.
+  // The bank may still be working on an order whose answer was given up on, so
+  // a list without it right afterwards proves nothing.
   const check = url.startsWith('/eb/ebpayment/')
-    ? 'Check the unreleased and pending payments (migrosbank_unreleased_list) before retrying; a retry can create a duplicate.'
+    ? 'Check the unreleased and pending payments (migrosbank_unreleased_list) before retrying; a retry can create a duplicate. An order that is not there yet may still appear: look again later before you create it a second time.'
     : 'Verify the affected resource in e-banking before retrying; the payment lists do not show it.';
   throw new UnknownOutcomeError(`OUTCOME UNKNOWN: ${method} ${url} may or may not have been executed by the bank (${why}). ${check} Nothing was retried.`);
+};
+
+// 502, 503 and 504 are what a gateway says that got nothing back from the bank
+// behind it; some use 408 or a code of their own above 504 for the same. By then
+// the bank may have done what it was asked, so for a write this is no refusal
+// but an answer that was lost. A 503 can also be the bank's own "not now".
+// Reading that as unknown costs a look at the payment list; reading a lost
+// answer as a refusal costs a second payment.
+const answerWasLost = res => res.status === 408 || res.status >= 502;
+
+// What came with an error status, as the end of an error text. A page of HTML
+// is named and not quoted: it is markup around the status, and nothing else.
+const andItsBody = res => {
+  const quotable = res.text !== undefined && !/html/i.test(res.contentType || '');
+  const body = quotable ? res.text.slice(0, 2000) : `<${res.contentType || 'binary'}>`;
+  return body && `: ${body}`;
 };
 
 // An expired session often answers 200 with the HTML login page, or redirects
@@ -444,16 +463,18 @@ async function exchange(args) {
     if (isWrite) failUnknown(args.method, args.url, `the answer was lost: ${res.networkError}`);
     fail(`The request to the bank failed: ${res.networkError}`);
   }
-  if (looksLikeLogin(res, args.accept)) {
+  if (isWrite && answerWasLost(res)) {
+    failUnknown(args.method, args.url, `HTTP ${res.status} came back instead of an answer from the bank${andItsBody(res)}`);
+  }
+  // From 500 on a page of HTML is the error page of the bank or of a gateway.
+  // Logging in again does not help there.
+  if (res.status < 500 && looksLikeLogin(res, args.accept)) {
     fail('The bank answered with a login page instead of data. The session is probably expired: log in again in the browser.');
   }
   if (res.status === 401 || (res.status === 403 && !res.text)) {
     fail(`The bank refused the request (HTTP ${res.status}). The session is probably expired: log in again in the browser.`);
   }
-  if (!res.ok) {
-    const body = res.text !== undefined ? res.text.slice(0, 2000) : `<${res.contentType || 'binary'}>`;
-    fail(`The bank answered HTTP ${res.status} for ${args.method} ${args.url}: ${body}`);
-  }
+  if (!res.ok) fail(`The bank answered HTTP ${res.status} for ${args.method} ${args.url}${andItsBody(res)}`);
   return res;
 }
 

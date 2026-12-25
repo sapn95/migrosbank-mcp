@@ -50,6 +50,63 @@ describe('a write that times out', () => {
   });
 });
 
+// The page a server or a gateway sends along with an error status.
+const errorPage = status => ({ status, raw: `<html><body><h1>${status}</h1></body></html>`, headers: { 'content-type': 'text/html' } });
+
+describe('an answer from a gateway in front of the bank', () => {
+  // A gateway that heard nothing back answers in the bank's place, usually with
+  // a page of HTML. That was taken for the login page: the caller heard "log in
+  // again" about an order the bank had, and the next call made it two.
+  test('to a payment order is outcome unknown, and says how to check', async () => {
+    const orders = [];
+    let answer;
+    await withBank(c => { orders.push(c.json); return answer; }, async srv => {
+      for (const lost of [
+        errorPage(502), errorPage(503), errorPage(504), errorPage(408), errorPage(524),
+        { status: 503, body: { message: 'Example_Wartung' } },
+        { status: 504, raw: 'upstream request timeout', headers: { 'content-type': 'text/plain' } },
+      ]) {
+        answer = lost;
+        orders.length = 0;
+        const r = await srv.call('migrosbank_payment_create_domestic', DOMESTIC);
+        assert.equal(r.isError, true);
+        assert.match(r.raw, new RegExp(`OUTCOME UNKNOWN.*HTTP ${lost.status}`));
+        assert.match(r.raw, /migrosbank_unreleased_list/);
+        assert.match(r.raw, /look again later/, 'the order may not be on the list yet');
+        assert.doesNotMatch(r.raw, /log in/i);
+        assert.equal(orders.length, 1, 'the bank has the order, and it was sent once');
+      }
+    });
+  });
+
+  test('passes on what came with it, but not a page of markup', async () => {
+    let answer;
+    await withBank(() => answer, async srv => {
+      for (const [came, said] of [
+        [{ status: 503, body: { message: 'Example_Wartung' } }, /from the bank: \{"message":"Example_Wartung"\}\)/],
+        [errorPage(504), /from the bank: <text\/html>\)/],
+        [{ status: 504, raw: '' }, /from the bank\)/],
+      ]) {
+        answer = came;
+        assert.match((await srv.call('migrosbank_payment_create_domestic', DOMESTIC)).raw, said);
+      }
+    });
+  });
+
+  test('to a read is named by its status, and nobody is sent to the login', async () => {
+    let answer;
+    await withBank(() => answer, async srv => {
+      for (const status of [502, 503, 504]) {
+        answer = errorPage(status);
+        const r = await srv.call('migrosbank_accounts_list');
+        assert.equal(r.isError, true);
+        assert.match(r.raw, new RegExp(`HTTP ${status}`));
+        assert.doesNotMatch(r.raw, /log in|OUTCOME UNKNOWN/i);
+      }
+    });
+  });
+});
+
 describe('the page origin', () => {
   test('a tab that navigated away gets no request and no cookie read', async () => {
     await withBank(() => ({}), async (srv, mock) => {
@@ -163,6 +220,15 @@ describe('an expired session', () => {
     });
   });
 
+  test('the error page of a 500 is not a login page', async () => {
+    await withBank(() => errorPage(500), async srv => {
+      const r = await srv.call('migrosbank_payment_create_domestic', DOMESTIC);
+      assert.equal(r.isError, true);
+      assert.match(r.raw, /HTTP 500/);
+      assert.doesNotMatch(r.raw, /log in/i);
+    });
+  });
+
   test('a redirect away from the api is not data', async () => {
     await withBank(() => ({ body: {}, redirectedTo: 'https://ebanking.migrosbank.ch/login?x=1' }), async srv => {
       const r = await srv.call('migrosbank_accounts_list');
@@ -211,6 +277,16 @@ describe('a mixed release', () => {
       assert.match(r.data.partial, /check each payment's status in e-banking/);
       assert.doesNotMatch(r.data.partial, /were released|NOT/);
     }, FAST);
+  });
+
+  test('a standing-order release only a gateway answered stays unknown, not failed', async () => {
+    await withBank(c => (c.url.includes('standingorders') ? errorPage(504) : { body: { released: 'per bank' } }), async srv => {
+      const r = await srv.call('migrosbank_payments_release', args);
+      assert.equal(r.isError, false, r.raw);
+      assert.equal(r.data.standingOrders.status, 'unknown');
+      assert.match(r.data.standingOrders.error, /OUTCOME UNKNOWN.*HTTP 504/);
+      assert.doesNotMatch(r.data.partial, /not released/, 'nobody can know that');
+    });
   });
 
   test('standing orders alone failing is a plain error', async () => {

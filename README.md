@@ -105,10 +105,13 @@ without it: `migrosbank_payment_delete`, `migrosbank_standing_order_delete`,
 
 All names carry the prefix `migrosbank_`.
 
-**Timeouts on writes.** A write that gets no answer in time may still have
-been executed by the bank. The in-page request is aborted, and the tool returns
-`OUTCOME UNKNOWN`. It never retries. Look at `unreleased_list` before you
-create the payment again, otherwise you can end up with two.
+**Lost answers to writes.** A write whose answer never came back may still have
+been executed by the bank: it ran into the timeout (the in-page request is then
+aborted), the connection broke, or a gateway answered in the bank's place, for
+example with HTTP 502, 503 or 504. The tool returns `OUTCOME UNKNOWN` and never
+retries. Look at `unreleased_list` before you create the payment again,
+otherwise you can end up with two. An order that is not there right afterwards
+may still appear, so look a second time a little later.
 
 **Overlapping calls.** Booking searches (init and search) and payment
 preference updates (read, merge, write) run one at a time within the server
